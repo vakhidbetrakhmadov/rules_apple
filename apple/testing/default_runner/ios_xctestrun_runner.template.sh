@@ -459,32 +459,38 @@ function testing_identifiers_dict_body() {
     fi
   done
 
-  # Render the shared list of <dict> entries once. The two buckets are identical
-  # apart from the per-method key name, so emit it as a placeholder here and
-  # substitute the real key when wrapping each bucket below.
-  local dicts=""
+  # Render each bucket with a direct pass over the grouped identifiers.
+  # Building one shared entries string and substituting a placeholder key
+  # with ${var//} is catastrophic in bash: the substitution rescans and
+  # rebuilds the accumulated string per match, so a shard whose identifier
+  # list grows to thousands of entries spends several minutes here before
+  # the test run even starts. Two direct passes keep the cost linear.
+  local wrapper_key method_key
+  local saved_IFS=$IFS
   local -a method_names
-  for (( i = 0; i < ${#class_names[@]}; i++ )); do
-    dicts="${dicts}        <dict>\n          <key>name</key>\n          <string>${class_names[$i]}</string>\n"
-    if [[ -n "${class_methods[$i]}" ]]; then
-      # Split this class's newline-joined methods into an array so they can be
-      # printed with a single printf.
-      local saved_IFS=$IFS
-      IFS=$'\n'
-      method_names=(${class_methods[$i]})
-      IFS=$saved_IFS
+  for wrapper_key in suites xctestClasses; do
+    case "$wrapper_key" in
+      suites) method_key=testFunctions ;;
+      xctestClasses) method_key=xctestMethods ;;
+    esac
+    printf '      <key>%s</key>\\n      <array>\\n' "$wrapper_key"
+    for (( i = 0; i < ${#class_names[@]}; i++ )); do
+      printf '        <dict>\\n          <key>name</key>\\n          <string>%s</string>\\n' "${class_names[$i]}"
+      if [[ -n "${class_methods[$i]}" ]]; then
+        # Split this class's newline-joined methods into an array so they can be
+        # printed with a single printf.
+        IFS=$'\n'
+        method_names=(${class_methods[$i]})
+        IFS=$saved_IFS
 
-      dicts="${dicts}          <key>@METHOD_KEY@</key>\n          <array>\n"
-      dicts="${dicts}$(printf '            <string>%s</string>\\n' "${method_names[@]}")"
-      dicts="${dicts}          </array>\n"
-    fi
-    dicts="${dicts}        </dict>\n"
+        printf '          <key>%s</key>\\n          <array>\\n' "$method_key"
+        printf '            <string>%s</string>\\n' "${method_names[@]}"
+        printf '          </array>\\n'
+      fi
+      printf '        </dict>\\n'
+    done
+    printf '      </array>\\n'
   done
-
-  # Wrap the shared entries in each bucket, substituting the per-method key
-  printf '%s' \
-    "      <key>suites</key>\n      <array>\n${dicts//@METHOD_KEY@/testFunctions}      </array>\n" \
-    "      <key>xctestClasses</key>\n      <array>\n${dicts//@METHOD_KEY@/xctestMethods}      </array>\n"
 }
 
 TEST_FILTER="%(test_filter)s"
