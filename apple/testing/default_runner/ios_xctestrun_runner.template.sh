@@ -493,6 +493,7 @@ function testing_identifiers_dict_body() {
   done
 }
 
+  echo "SHARD_TIMING action_start $(date +%s.%N)" >&2
 TEST_FILTER="%(test_filter)s"
 xctestrun_skip_test_section=""
 xctestrun_only_test_section=""
@@ -573,6 +574,7 @@ if [[ "$build_for_device" == false ]]; then
   simulator_id="$(SIMULATOR_DEVICE_TYPE="%(device_type)s" SIMULATOR_OS_VERSION="%(os_version)s" SIMULATOR_REUSE_SIMULATOR="${reuse_simulator:-}" SIMULATOR_SDK_VERSION="%(sdk_version)s" XCTESTRUN_RUNNER_PID="$runner_pid" "%(create_simulator_action_binary)s")"
 fi
 simulator_to_clean_up="$simulator_id"
+  echo "SHARD_TIMING sim_ready $(date +%s.%N)" >&2
 
 test_exit_code=0
 readonly testlog=$test_tmp_dir/test.log
@@ -715,6 +717,7 @@ if [[ "$should_use_xcodebuild" == true ]]; then
 
   # Write the xctestrun file from the current skip/only test sections.
   write_xctestrun_file
+  echo "SHARD_TIMING preslice_written $(date +%s.%N)" >&2
 
   if (( shard_total > 1 )); then
     # Enumerate the runnable tests and select this shard's share of them. The
@@ -727,12 +730,14 @@ if [[ "$should_use_xcodebuild" == true ]]; then
     if [[ "$build_for_device" == true ]]; then
       shard_destination="platform=iOS,id=$device_id"
     fi
+  echo "SHARD_TIMING enum_start $(date +%s.%N)" >&2
     "%(test_enumerator_tool)s" \
       --xctestrun "$xctestrun_file" \
       --destination "$shard_destination" \
       --output "$shard_enumeration_file" \
       --shard-index="$shard_index" \
       --shard-total="$shard_total"
+  echo "SHARD_TIMING enum_done $(date +%s.%N)" >&2
 
     # Read the enumerator's line-per-identifier output back into the array the
     # test filter sections are built from, skipping blank lines.
@@ -742,6 +747,7 @@ if [[ "$should_use_xcodebuild" == true ]]; then
         ONLY_TESTS_ARRAY+=("$shard_test_identifier")
       fi
     done < "$shard_enumeration_file"
+  echo "SHARD_TIMING enumeration_read $(date +%s.%N)" >&2
 
     if (( ${#ONLY_TESTS_ARRAY[@]} == 0 )); then
       echo "note: No tests were assigned to this shard; skipping"
@@ -762,7 +768,9 @@ if [[ "$should_use_xcodebuild" == true ]]; then
     # Rewrite the skip/only test sections with the tests assigned to this
     # shard, then regenerate the xctestrun file so only those tests run.
     build_test_filter_sections
+  echo "SHARD_TIMING filter_sections_built $(date +%s.%N)" >&2
     write_xctestrun_file
+  echo "SHARD_TIMING sliced_written $(date +%s.%N)" >&2
   fi
 
   if [[ -n "${DEBUG_XCTESTRUNNER:-}" ]]; then
@@ -807,6 +815,7 @@ if [[ "$should_use_xcodebuild" == true ]]; then
     args+=("${custom_xcodebuild_args[@]}")
   fi
 
+  echo "SHARD_TIMING run_start $(date +%s.%N)" >&2
   xcodebuild test-without-building "${args[@]}" \
     2>&1 | tee -i "$testlog" || test_exit_code=$?
 else
@@ -847,6 +856,7 @@ else
     2>&1 | tee -i "$testlog" || test_exit_code=$?
 fi
 
+  echo "SHARD_TIMING run_done $(date +%s.%N)" >&2
 profdata="$test_tmp_dir/$simulator_id/Coverage.profdata"
 if [[ "$should_use_xcodebuild" == false ]]; then
   profdata="$test_tmp_dir/coverage.profdata"
@@ -924,6 +934,7 @@ if [[ "${COVERAGE:-}" -eq 1 && "${APPLE_COVERAGE:-}" -eq 1 ]]; then
   fi
 fi
 
+  echo "SHARD_TIMING pre_post_action $(date +%s.%N)" >&2
 # Run a post-action binary, if provided.
 post_action_binary=%(post_action_binary)s
 post_action_determines_exit_code="%(post_action_determines_exit_code)s"
