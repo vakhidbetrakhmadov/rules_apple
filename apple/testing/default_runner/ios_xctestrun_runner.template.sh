@@ -425,70 +425,69 @@ fi
 #         </dict>
 #       </array>
 function testing_identifiers_dict_body() {
-  local -a class_names=()    # ordered, unique class names
-  local -a class_methods=()  # parallel: newline-joined methods per class
-  local identifier class method index i
-
-  # Group the test identifiers into the class names array and the parallel class methods array
-  for identifier in "$@"; do
-    if [[ -z "$identifier" ]]; then
-      continue;
-    fi
-
-    if [[ "$identifier" == */* ]]; then
-      class="${identifier%%/*}"
-      method="${identifier#*/}"
-    else
-      class="$identifier"
-      method=""
-    fi
-
-    # Find this class's index, or append a new slot.
-    index=-1
-    for (( i = 0; i < ${#class_names[@]}; i++ )); do
-      if [[ "${class_names[$i]}" == "$class" ]]; then
-        index=$i
-        break
-      fi
-    done
-    if (( index < 0 )); then
-      class_names+=("$class")
-      class_methods+=("")
-      index=$(( ${#class_names[@]} - 1 ))
-    fi
-
-    # Append the method to this class's list.
-    if [[ -n "$method" ]]; then
-      class_methods[$index]="${class_methods[$index]}${method}"$'\n'
-    fi
-  done
-
-  # Render the shared list of <dict> entries once. The two buckets are identical
-  # apart from the per-method key name, so emit it as a placeholder here and
-  # substitute the real key when wrapping each bucket below.
-  local dicts=""
-  local -a method_names
-  for (( i = 0; i < ${#class_names[@]}; i++ )); do
-    dicts="${dicts}        <dict>\n          <key>name</key>\n          <string>${class_names[$i]}</string>\n"
-    if [[ -n "${class_methods[$i]}" ]]; then
-      # Split this class's newline-joined methods into an array so they can be
-      # printed with a single printf.
-      local saved_IFS=$IFS
-      IFS=$'\n'
-      method_names=(${class_methods[$i]})
-      IFS=$saved_IFS
-
-      dicts="${dicts}          <key>@METHOD_KEY@</key>\n          <array>\n"
-      dicts="${dicts}$(printf '            <string>%s</string>\\n' "${method_names[@]}")"
-      dicts="${dicts}          </array>\n"
-    fi
-    dicts="${dicts}        </dict>\n"
-  done
-
-  # Wrap the shared entries in each bucket, substituting the per-method key
-  printf '%s' \
-    "      <key>suites</key>\n      <array>\n${dicts//@METHOD_KEY@/testFunctions}      </array>\n" \
-    "      <key>xctestClasses</key>\n      <array>\n${dicts//@METHOD_KEY@/xctestMethods}      </array>\n"
+  # Group the identifiers by class and render both buckets in a single awk
+  # pass: awk has associative arrays, so grouping is O(identifiers) instead
+  # of the O(identifiers x classes) scan a pure-bash version needs, and the
+  # render prints each entry directly. The original bash implementation
+  # built one shared entries string and substituted a placeholder key with
+  # ${var//}, which is quadratic in bash and spent minutes once the
+  # identifier list reached thousands of entries - e.g. the slice a single
+  # shard gets from a sharded test run.
+  if (( $# == 0 )); then
+    return
+  fi
+  printf '%s\n' "$@" | awk '
+    # One identifier per line: "Class/method" or "Class". Split on the
+    # first slash; classes keep first-seen order; each class'"'"'s methods
+    # are newline-joined in input order.
+    $0 == "" { next }
+    {
+      slash = index($0, "/")
+      if (slash > 0) {
+        cls = substr($0, 1, slash - 1)
+        mth = substr($0, slash + 1)
+      } else {
+        cls = $0
+        mth = ""
+      }
+      if (!(cls in class_index)) {
+        class_index[cls] = ++class_count
+        class_name[class_count] = cls
+      }
+      c = class_index[cls]
+      if (mth != "") {
+        class_methods[c] = class_methods[c] mth "\n"
+      }
+    }
+    END {
+      for (bucket = 1; bucket <= 2; bucket++) {
+        wrapper = (bucket == 1) ? "suites" : "xctestClasses"
+        method_key = (bucket == 1) ? "testFunctions" : "xctestMethods"
+        printf "      <key>%s</key>\\n      <array>\\n", wrapper
+        for (i = 1; i <= class_count; i++) {
+          printf "        <dict>\\n          <key>name</key>\\n          <string>%s</string>\\n", class_name[i]
+          m = class_methods[i]
+          if (m != "") {
+            printf "          <key>%s</key>\\n          <array>\\n", method_key
+            while (m != "") {
+              p = index(m, "\n")
+              if (p == 0) {
+                cur = m
+                m = ""
+              } else {
+                cur = substr(m, 1, p - 1)
+                m = substr(m, p + 1)
+              }
+              printf "            <string>%s</string>\\n", cur
+            }
+            printf "          </array>\\n"
+          }
+          printf "        </dict>\\n"
+        }
+        printf "      </array>\\n"
+      }
+    }
+  '
 }
 
 TEST_FILTER="%(test_filter)s"
